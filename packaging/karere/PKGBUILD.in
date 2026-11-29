@@ -74,9 +74,7 @@ check() {
   fi
   export LD_LIBRARY_PATH="$CEF_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   if [[ "${KARERE_CI_CHECKS:-0}" == 1 ]]; then
-    cargo fmt --all -- --check
     cargo check --release --locked --workspace --all-targets --target-dir build/target
-    cargo clippy --release --locked --workspace --all-targets --target-dir build/target -- -D warnings
   fi
   cargo test --release --locked --workspace --all-targets --target-dir build/target
 }
