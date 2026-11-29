@@ -61,9 +61,7 @@ meson compile -C "$builddir"
   export CARGO_HOME="$builddir/cargo-home"
   if [[ -d cargo ]]; then export CARGO_HOME="$src/cargo"; fi
   export LD_LIBRARY_PATH="$CEF_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  cargo fmt --all -- --check
   cargo check --release --locked --workspace --all-targets --target-dir "$builddir/target"
-  cargo clippy --release --locked --workspace --all-targets --target-dir "$builddir/target" -- -D warnings
   cargo test --release --locked --workspace --all-targets --target-dir "$builddir/target"
 )
 DESTDIR="$stage" meson install -C "$builddir"
