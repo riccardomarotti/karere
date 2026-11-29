@@ -52,7 +52,7 @@ jobs:
           set -Eeuo pipefail
           work="$RUNNER_TEMP/karere-source"
           docker run --rm -v "$work:/pkg" -w /pkg --env "HOST_UID=$(id -u)" --env "EVENT=$GITHUB_EVENT_NAME" archlinux:base-devel bash -Eeuo pipefail -c '
-            pacman -Syu --noconfirm --needed git sudo rustfmt clippy >/dev/null
+            pacman -Syu --noconfirm --needed git sudo rust >/dev/null
             useradd --uid "$HOST_UID" --create-home builder
             printf "%s\n" "builder ALL=(root) NOPASSWD: /usr/bin/pacman" > /etc/sudoers.d/builder
             chmod 440 /etc/sudoers.d/builder
