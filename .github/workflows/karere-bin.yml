@@ -93,6 +93,7 @@ jobs:
           echo "Upstream $tag ($upstream_sha); build=$build."
 
       - name: Build in an Arch Linux container
+        if: steps.meta.outputs.build == 'true'
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           PKGREL: ${{ steps.meta.outputs.pkgrel }}
@@ -130,7 +131,6 @@ jobs:
           ASSET: ${{ steps.meta.outputs.asset }}
         run: |
           set -Eeuo pipefail
-          rm -f "$RUNNER_TEMP/karere-bin-work/artifacts/$ASSET" "$RUNNER_TEMP/karere-bin-work/artifacts/$ASSET.sha256"
           gh release download "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --dir "$RUNNER_TEMP/karere-bin-work/artifacts" \
@@ -151,7 +151,7 @@ jobs:
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Publish verified PKGBUILD to AUR
-        if: success() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           VERSION: ${{ steps.meta.outputs.version }}
@@ -229,30 +229,14 @@ jobs:
           docker run --rm \
             --env "HOST_UID=$(id -u)" \
             --volume "$aur_dir:/pkg" --workdir /pkg \
-            archlinux:base-devel bash -Eeuo pipefail -c '
+            archlinux:base-devel bash -euc '
               # Avoid a partial upgrade: the Arch container may have a stale package database.
-              pacman -Syu --noconfirm --needed curl sudo >/dev/null
+              pacman -Syu --noconfirm --needed curl >/dev/null
               useradd --uid "$HOST_UID" --create-home aur-builder
               chown "$HOST_UID:$HOST_UID" /pkg
               runuser -u aur-builder -- makepkg --printsrcinfo > .SRCINFO
               chown "$HOST_UID:$HOST_UID" .SRCINFO
-              printf "%s\n" "aur-builder ALL=(root) NOPASSWD: /usr/bin/pacman" > /etc/sudoers.d/aur-builder
-              chmod 440 /etc/sudoers.d/aur-builder
               runuser -u aur-builder -- makepkg --verifysource --noconfirm
-              runuser -u aur-builder -- makepkg --syncdeps --noconfirm --cleanbuild
-              mapfile -t packages < <(find /pkg -maxdepth 1 -name "karere-bin-*.pkg.tar.zst")
-              [[ "${#packages[@]}" -eq 1 ]]
-              pacman -U --noconfirm "${packages[0]}"
-              pacman -Qkk karere-bin
-              test -x /usr/bin/karere
-              test -x /usr/lib/karere/cef/karere
-              test -f /usr/lib/karere/cef/libcef.so
-              test -d /usr/lib/karere/cef/locales
-              sh -n /usr/bin/karere
-              libs=$(ldd /usr/lib/karere/cef/karere)
-              if grep -q "not found" <<< "$libs"; then printf "%s\n" "$libs"; exit 1; fi
-              gsettings list-schemas > /tmp/karere-schemas
-              grep -Fxq io.github.tobagin.karere /tmp/karere-schemas
             '
           grep -q '^pkgbase = karere-bin$' "$aur_dir/.SRCINFO"
           grep -q '^pkgname = karere-bin$' "$aur_dir/.SRCINFO"

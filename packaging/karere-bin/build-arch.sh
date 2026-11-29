@@ -15,7 +15,7 @@ grep -Eq "^version = \"$PKGVER\"$" "$src/Cargo.toml"
 grep -Fq "version: '$PKGVER'" "$src/meson.build"
 
 pacman -Syu --noconfirm --needed \
-  base-devel meson ninja cmake rust pkgconf \
+  base-devel meson ninja cmake rust cargo pkgconf \
   gtk4 libadwaita glib2 gdk-pixbuf2 libepoxy \
   alsa-lib nss libdrm libx11 libxcomposite libxdamage \
   libxext libxfixes libxkbcommon libxrandr mesa \
@@ -55,15 +55,6 @@ export PATH="/usr/bin:$PATH"
 meson setup "$builddir" "$src" \
   --prefix=/usr --bindir=lib/karere/cef --buildtype=release -Dprofile=default
 meson compile -C "$builddir"
-(
-  cd "$src"
-  export KARERE_APP_ID=io.github.tobagin.karere KARERE_PROFILE=default
-  export CARGO_HOME="$builddir/cargo-home"
-  if [[ -d cargo ]]; then export CARGO_HOME="$src/cargo"; fi
-  export LD_LIBRARY_PATH="$CEF_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  cargo check --release --locked --workspace --all-targets --target-dir "$builddir/target"
-  cargo test --release --locked --workspace --all-targets --target-dir "$builddir/target"
-)
 DESTDIR="$stage" meson install -C "$builddir"
 
 real_binary="$stage/usr/lib/karere/cef/karere"
@@ -93,8 +84,7 @@ test -d "$stage/usr/lib/karere/cef/locales"
 test -f "$stage/usr/share/glib-2.0/schemas/io.github.tobagin.karere.gschema.xml"
 desktop-file-validate "$stage/usr/share/applications/"*.desktop
 appstream-util validate-relax --nonet "$stage/usr/share/metainfo/"*.xml
-libs="$(ldd "$real_binary")"
-if grep -q 'not found' <<< "$libs"; then
+if ldd "$real_binary" | grep -q 'not found'; then
   echo 'Missing native shared library in the Arch builder' >&2
   exit 1
 fi

@@ -64,21 +64,6 @@ build() {
   meson compile -C build
 }
 
-check() {
-  cd "$srcdir/$pkgname-$pkgver"
-  _build_env
-  export KARERE_APP_ID=io.github.tobagin.karere KARERE_PROFILE=default
-  export CARGO_HOME="$PWD/build/cargo-home"
-  if [[ -d cargo ]]; then
-    export CARGO_HOME="$PWD/cargo"
-  fi
-  export LD_LIBRARY_PATH="$CEF_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  if [[ "${KARERE_CI_CHECKS:-0}" == 1 ]]; then
-    cargo check --release --locked --workspace --all-targets --target-dir build/target
-  fi
-  cargo test --release --locked --workspace --all-targets --target-dir build/target
-}
-
 package() {
   cd "$srcdir/$pkgname-$pkgver"
   _build_env

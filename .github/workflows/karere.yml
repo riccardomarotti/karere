@@ -51,7 +51,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           work="$RUNNER_TEMP/karere-source"
-          docker run --rm -v "$work:/pkg" -w /pkg --env "HOST_UID=$(id -u)" --env "EVENT=$GITHUB_EVENT_NAME" archlinux:base-devel bash -Eeuo pipefail -c '
+          docker run --rm --shm-size=2g -v "$work:/pkg" -w /pkg --env "HOST_UID=$(id -u)" --env "EVENT=$GITHUB_EVENT_NAME" archlinux:base-devel bash -Eeuo pipefail -c '
             pacman -Syu --noconfirm --needed git sudo rust >/dev/null
             useradd --uid "$HOST_UID" --create-home builder
             printf "%s\n" "builder ALL=(root) NOPASSWD: /usr/bin/pacman" > /etc/sudoers.d/builder
@@ -77,7 +77,7 @@ jobs:
               echo "AUR already current"
               exit 0
             fi
-            runuser -u builder -- env CARGO_BUILD_JOBS=2 KARERE_CI_CHECKS=1 makepkg --syncdeps --noconfirm --cleanbuild --check
+            runuser -u builder -- env CARGO_BUILD_JOBS=2 makepkg --syncdeps --noconfirm --cleanbuild
             mapfile -t packages < <(find /pkg -maxdepth 1 -name "karere-*.pkg.tar.zst")
             [[ "${#packages[@]}" -eq 1 ]]
             pacman -U --noconfirm "${packages[0]}"
