@@ -1,0 +1,148 @@
+name: Build Karere source package and sync AUR
+
+on:
+  schedule:
+    - cron: '17 8 * * *'
+  workflow_dispatch:
+    inputs:
+      pkgrel:
+        description: 'Package release; increase for recipe changes at the same version'
+        default: '1'
+        type: string
+  pull_request:
+    paths:
+      - '.github/workflows/karere.yml'
+      - 'packaging/karere/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/karere.yml'
+      - 'packaging/karere/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: karere-source-aur
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      built: ${{ steps.build.outputs.built }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Prepare source recipe
+        env:
+          PKGREL: ${{ inputs.pkgrel }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/karere-source"
+          python3 packaging/karere/render.py "$RUNNER_TEMP/karere-source"
+          git clone --depth=1 https://aur.archlinux.org/karere.git "$RUNNER_TEMP/aur-current"
+          cp "$RUNNER_TEMP/aur-current/.SRCINFO" "$RUNNER_TEMP/karere-source/current.srcinfo"
+          cp "$RUNNER_TEMP/aur-current/PKGBUILD" "$RUNNER_TEMP/karere-source/current.pkgbuild"
+      - name: Compare versions and test source build on Arch Linux
+        id: build
+        run: |
+          set -Eeuo pipefail
+          work="$RUNNER_TEMP/karere-source"
+          docker run --rm --shm-size=2g -v "$work:/pkg" -w /pkg --env "HOST_UID=$(id -u)" --env "EVENT=$GITHUB_EVENT_NAME" archlinux:base-devel bash -Eeuo pipefail -c '
+            pacman -Syu --noconfirm --needed git sudo rust >/dev/null
+            useradd --uid "$HOST_UID" --create-home builder
+            printf "%s\n" "builder ALL=(root) NOPASSWD: /usr/bin/pacman" > /etc/sudoers.d/builder
+            chmod 440 /etc/sudoers.d/builder
+            chown -R "$HOST_UID:$HOST_UID" /pkg
+            runuser -u builder -- makepkg --printsrcinfo > /pkg/.SRCINFO
+            chown "$HOST_UID:$HOST_UID" /pkg/.SRCINFO
+            version() {
+              awk -F " = " "/^[[:space:]]*pkgver = /{v=\$2} /^[[:space:]]*pkgrel = /{r=\$2} /^[[:space:]]*epoch = /{e=\$2} END{if(e) printf \"%s:\",e; print v \"-\" r}" "$1"
+            }
+            old=$(version current.srcinfo)
+            new=$(version .SRCINFO)
+            cmp=$(vercmp "$new" "$old")
+            if [[ "$cmp" -lt 0 ]]; then
+              echo "AUR has newer version: $old > $new; skipping."
+              exit 0
+            fi
+            if [[ "$cmp" -eq 0 && "$EVENT" != pull_request ]]; then
+              if ! cmp -s current.srcinfo .SRCINFO || ! cmp -s current.pkgbuild PKGBUILD; then
+                echo "Bump pkgrel for recipe changes" >&2
+                exit 1
+              fi
+              echo "AUR already current"
+              exit 0
+            fi
+            runuser -u builder -- env CARGO_BUILD_JOBS=2 makepkg --syncdeps --noconfirm --cleanbuild
+            mapfile -t packages < <(find /pkg -maxdepth 1 -name "karere-*.pkg.tar.zst")
+            [[ "${#packages[@]}" -eq 1 ]]
+            pacman -U --noconfirm "${packages[0]}"
+            pacman -Qkk karere
+            test -x /usr/bin/karere
+            test -x /usr/lib/karere/cef/karere
+            test -f /usr/lib/karere/cef/libcef.so
+            test -d /usr/lib/karere/cef/locales
+            sh -n /usr/bin/karere
+            libs=$(ldd /usr/lib/karere/cef/karere)
+            if grep -q "not found" <<< "$libs"; then printf "%s\n" "$libs"; exit 1; fi
+            gsettings list-schemas > /tmp/karere-schemas
+            grep -Fxq io.github.tobagin.karere /tmp/karere-schemas
+            touch /pkg/built
+          '
+          if [[ -f "$work/built" ]]; then echo 'built=true' >> "$GITHUB_OUTPUT"; fi
+      - name: Upload tested recipe
+        if: steps.build.outputs.built == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: karere-aur-recipe
+          path: |
+            ${{ runner.temp }}/karere-source/PKGBUILD
+            ${{ runner.temp }}/karere-source/.SRCINFO
+            ${{ runner.temp }}/karere-source/current.srcinfo
+            ${{ runner.temp }}/karere-source/current.pkgbuild
+          include-hidden-files: true
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: success() && needs.build.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build.outputs.built == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: karere-aur-recipe
+          path: recipe
+      - name: Publish verified source recipe
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -Eeuo pipefail
+          : "${AUR_SSH_PRIVATE_KEY:?Missing AUR SSH secret}"
+          key="$RUNNER_TEMP/karere-source-key"
+          known="$RUNNER_TEMP/karere-source-known"
+          trap 'rm -f "$key" "$known"' EXIT
+          umask 077
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$key"
+          ssh-keyscan -t ed25519 aur.archlinux.org 2>/dev/null > "$known"
+          [[ "$(ssh-keygen -lf "$known" -E sha256 | awk 'NR==1 {print $2}')" == 'SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4' ]]
+          export GIT_SSH_COMMAND="ssh -i $key -o UserKnownHostsFile=$known -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          aur="$RUNNER_TEMP/aur-karere-source"
+          git clone ssh://aur@aur.archlinux.org/karere.git "$aur"
+          # Never overwrite changes made during the build.
+          cmp "$aur/.SRCINFO" recipe/current.srcinfo
+          cmp "$aur/PKGBUILD" recipe/current.pkgbuild
+          grep -qx 'pkgbase = karere' recipe/.SRCINFO
+          grep -qx 'pkgname = karere' recipe/.SRCINFO
+          cp recipe/PKGBUILD recipe/.SRCINFO "$aur/"
+          git -C "$aur" add PKGBUILD .SRCINFO
+          git -C "$aur" diff --cached --check
+          if git -C "$aur" diff --cached --quiet; then exit 0; fi
+          version="$(sed -n 's/^pkgver=//p' recipe/PKGBUILD)"
+          rel="$(sed -n 's/^pkgrel=//p' recipe/PKGBUILD)"
+          git -C "$aur" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Update karere to $version-$rel"
+          git -C "$aur" push origin HEAD:master
