@@ -15,7 +15,7 @@ grep -Eq "^version = \"$PKGVER\"$" "$src/Cargo.toml"
 grep -Fq "version: '$PKGVER'" "$src/meson.build"
 
 pacman -Syu --noconfirm --needed \
-  base-devel meson ninja cmake rust cargo rustfmt clippy pkgconf \
+  base-devel meson ninja cmake rust pkgconf \
   gtk4 libadwaita glib2 gdk-pixbuf2 libepoxy \
   alsa-lib nss libdrm libx11 libxcomposite libxdamage \
   libxext libxfixes libxkbcommon libxrandr mesa \
