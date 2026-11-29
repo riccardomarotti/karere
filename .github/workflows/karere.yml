@@ -51,8 +51,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           work="$RUNNER_TEMP/karere-source"
-          docker run --rm -v "$work:/pkg" -w /pkg --env "HOST_UID=$(id -u)" --env "EVENT=$GITHUB_EVENT_NAME" archlinux:base-devel bash -euc '
-            pacman -Syu --noconfirm --needed git sudo >/dev/null
+          docker run --rm -v "$work:/pkg" -w /pkg --env "HOST_UID=$(id -u)" --env "EVENT=$GITHUB_EVENT_NAME" archlinux:base-devel bash -Eeuo pipefail -c '
+            pacman -Syu --noconfirm --needed git sudo rustfmt clippy >/dev/null
             useradd --uid "$HOST_UID" --create-home builder
             printf "%s\n" "builder ALL=(root) NOPASSWD: /usr/bin/pacman" > /etc/sudoers.d/builder
             chmod 440 /etc/sudoers.d/builder
@@ -77,8 +77,20 @@ jobs:
               echo "AUR already current"
               exit 0
             fi
-            runuser -u builder -- env CARGO_BUILD_JOBS=2 makepkg --syncdeps --noconfirm --cleanbuild
-            test -n "$(find /pkg -maxdepth 1 -name "karere-*.pkg.tar.zst" -print -quit)"
+            runuser -u builder -- env CARGO_BUILD_JOBS=2 KARERE_CI_CHECKS=1 makepkg --syncdeps --noconfirm --cleanbuild --check
+            mapfile -t packages < <(find /pkg -maxdepth 1 -name "karere-*.pkg.tar.zst")
+            [[ "${#packages[@]}" -eq 1 ]]
+            pacman -U --noconfirm "${packages[0]}"
+            pacman -Qkk karere
+            test -x /usr/bin/karere
+            test -x /usr/lib/karere/cef/karere
+            test -f /usr/lib/karere/cef/libcef.so
+            test -d /usr/lib/karere/cef/locales
+            sh -n /usr/bin/karere
+            libs=$(ldd /usr/lib/karere/cef/karere)
+            if grep -q "not found" <<< "$libs"; then printf "%s\n" "$libs"; exit 1; fi
+            gsettings list-schemas > /tmp/karere-schemas
+            grep -Fxq io.github.tobagin.karere /tmp/karere-schemas
             touch /pkg/built
           '
           if [[ -f "$work/built" ]]; then echo 'built=true' >> "$GITHUB_OUTPUT"; fi
@@ -97,7 +109,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build.outputs.built == 'true'
+    if: success() && needs.build.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build.outputs.built == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
